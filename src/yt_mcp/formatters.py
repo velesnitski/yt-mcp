@@ -1,5 +1,6 @@
 import os
 import re
+from collections.abc import Iterator
 
 from yt_mcp import contract as _contract
 
@@ -329,6 +330,51 @@ def _resolve_assignee_login(issue: dict) -> str | None:
     return None
 
 
+# Field selector for issue lists (search, saved search). Linked issues need
+# `customFields` because YouTrack ignores `state(name)` on them (see
+# contract.linked_state); their summary is left out to keep list lines short.
+LIST_FIELDS = (
+    "idReadable,summary,state(name),assignee(name),"
+    "customFields(name,value(name)),created,updated,"
+    "links(direction,linkType(name),"
+    "issues(idReadable,state(name),customFields(name,value(name))))"
+)
+
+# Linked issues shown per list line; the rest are counted (ADR-077).
+LIST_LINKS_MAX = 5
+
+
+def _iter_links(links) -> Iterator[tuple[str, str, dict]]:
+    """(link type, direction, linked issue) for every linked issue."""
+    for link in links or []:
+        link_type = (link.get("linkType") or {}).get("name", "?")
+        direction = link.get("direction", "?")
+        for linked in link.get("issues") or []:
+            yield link_type, direction, linked
+
+
+def link_tokens(links) -> list[str]:
+    """One `Type(DIRECTION):ID[State]` token per linked issue — the shared
+    short form for issue lists and the compact detail (ADR-077)."""
+    out = []
+    for link_type, direction, linked in _iter_links(links):
+        state = _linked_state(linked)
+        state_str = f"[{state}]" if state else ""
+        out.append(f"{link_type}({direction}):{linked.get('idReadable', '?')}{state_str}")
+    return out
+
+
+def _list_links_line(issue: dict) -> str | None:
+    """`  ↳ links: …` under a list entry, or None when it has no links."""
+    tokens = link_tokens(issue.get("links"))
+    if not tokens:
+        return None
+    shown = tokens[:LIST_LINKS_MAX]
+    more = len(tokens) - len(shown)
+    tail = f", +{more} more" if more else ""
+    return f"  ↳ links: {', '.join(shown)}{tail}"
+
+
 def format_issue_list(issues: list) -> str:
     if not issues:
         return "No issues found."
@@ -349,6 +395,9 @@ def format_issue_list(issues: list) -> str:
                 f"- **{issue.get('idReadable', '?')}** [{state_name}]{product_str} "
                 f"{issue.get('summary') or 'No summary'} → {assignee_name}"
             )
+        links_line = _list_links_line(issue)
+        if links_line:
+            lines.append(links_line)
     return "\n".join(lines)
 
 
@@ -413,12 +462,7 @@ def format_issue_detail(data: dict, comment_chars: int = 200,
             # link-safe (ADR-028), so it never masquerades as "the end" or
             # severs a markdown link (e.g. a Figma URL) mid-string.
             parts.append(desc)
-        for link in links:
-            lt = (link.get("linkType") or {}).get("name", "?")
-            d = link.get("direction", "?")
-            for linked in link.get("issues") or []:
-                st = _linked_state(linked)
-                parts.append(f"{lt}({d}):{linked.get('idReadable', '?')}[{st}]")
+        parts.extend(link_tokens(links))
         comments = dedupe_comments(data.get("comments") or [])
         if comments:
             for c in comments:
@@ -449,24 +493,16 @@ def format_issue_detail(data: dict, comment_chars: int = 200,
     if desc:
         parts.extend(["", "## Description", desc])
 
-    if links:
-        has_linked = False
-        link_lines = []
-        for link in links:
-            link_type = (link.get("linkType") or {}).get("name", "?")
-            direction = link.get("direction", "?")
-            for linked in link.get("issues") or []:
-                linked_state = _linked_state(linked)
-                state_str = f" [{linked_state}]" if linked_state else ""
-                link_lines.append(
-                    f"- **{link_type}** ({direction}): "
-                    f"{linked.get('idReadable', '?')}{state_str} — {linked.get('summary') or ''}"
-                )
-                has_linked = True
-        if has_linked:
-            parts.append("")
-            parts.append("## Links")
-            parts.extend(link_lines)
+    link_lines = []
+    for link_type, direction, linked in _iter_links(links):
+        linked_state = _linked_state(linked)
+        state_str = f" [{linked_state}]" if linked_state else ""
+        link_lines.append(
+            f"- **{link_type}** ({direction}): "
+            f"{linked.get('idReadable', '?')}{state_str} — {linked.get('summary') or ''}"
+        )
+    if link_lines:
+        parts.extend(["", "## Links", *link_lines])
 
     raw_comments = data.get("comments") or []
     if raw_comments:

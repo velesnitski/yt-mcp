@@ -9,7 +9,7 @@ from yt_mcp import lookups
 from yt_mcp.fanout import READ_CONCURRENCY, bounded_map
 from yt_mcp.resolver import InstanceResolver
 from yt_mcp.errors import UserInputError, YouTrackPermissionError
-from yt_mcp.formatters import format_issue_list, format_issue_detail, _resolve_state, _resolve_assignee, _get_custom_field, parse_issue_id, compact_lines, normalize_issue, split_service_comments, clip_text
+from yt_mcp.formatters import LIST_FIELDS, format_issue_list, format_issue_detail, _resolve_state, _resolve_assignee, _get_custom_field, parse_issue_id, compact_lines, normalize_issue, split_service_comments, clip_text
 from yt_mcp.commands import (
     CMD_FIELD_RE, CMD_KEYWORDS,
     apply_field_commands, cmd_error_text, get_project_field_names,
@@ -144,6 +144,9 @@ def register(mcp, resolver: InstanceResolver):
         `State: {In Progress}`, `Assignee: login`, `#tag`, `created: {Last week}`,
         `resolved date: 2026-01-01 .. 2026-01-31`. Combine them with spaces.
 
+        Each issue with links gets a `↳ links:` line listing the linked
+        issues and their state (dependencies, subtasks, duplicates).
+
         Args:
             query: YouTrack search query
             max_results: Max results (default: 50)
@@ -154,8 +157,7 @@ def register(mcp, resolver: InstanceResolver):
             "/api/issues",
             params={
                 "query": query,
-                "fields": "idReadable,summary,state(name),assignee(name),"
-                "customFields(name,value(name)),created,updated",
+                "fields": LIST_FIELDS,
                 "$top": str(max_results),
             },
         )

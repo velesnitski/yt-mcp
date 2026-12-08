@@ -3,7 +3,7 @@ import asyncio
 from mcp.types import ToolAnnotations
 from yt_mcp.resolver import InstanceResolver
 from yt_mcp.formatters import (
-    format_issue_list, parse_issue_id, compact_lines,
+    LIST_FIELDS, format_issue_list, parse_issue_id, compact_lines,
     _resolve_state, _resolve_assignee, _get_custom_field, escape_query_value,
 )
 
@@ -88,8 +88,7 @@ def register(mcp, resolver: InstanceResolver):
             "/api/issues",
             params={
                 "query": query,
-                "fields": "idReadable,summary,state(name),assignee(name),"
-                "customFields(name,value(name)),created,updated",
+                "fields": LIST_FIELDS,
                 "$top": str(max_results),
             },
         )
