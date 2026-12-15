@@ -5,7 +5,9 @@ from dataclasses import dataclass, field
 @dataclass(frozen=True)
 class YouTrackConfig:
     url: str
-    token: str
+    # Kept out of repr: error reporters serialize objects by repr, and a
+    # frame holding a config would otherwise carry the token (ADR-078).
+    token: str = field(repr=False)
     read_only: bool = False
     disabled_tools: frozenset[str] = field(default_factory=frozenset)
     max_bulk_results: int = 100

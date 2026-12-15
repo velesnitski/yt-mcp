@@ -8,7 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > **Note:** since v1.18.0, release notes live on the
 > [GitHub Releases page](https://github.com/velesnitski/yt-mcp/releases)
 > (auto-generated per release) and per-decision detail in
-> [`docs/adr/`](docs/adr/). Entries below cover 1.0.0–1.7.0.
+> [`docs/adr/`](docs/adr/). Entries below cover 1.0.0–1.7.0, and 1.43.0.
+
+## [1.43.0] - 2026-12-15
+
+### Security
+- HTTP transports accept only the `Host`/`Origin` values listed in `YT_MCP_ALLOWED_HOSTS`, on any bind address. Containers bind `0.0.0.0` and had no check, so a web page could reach the server by DNS rebinding. Unset on a non-local bind, the server logs a warning (ADR-078)
+- Sentry reports carry stack traces and error types only: no local variables (the token reached them through `YouTrackConfig`'s repr), request bodies, URL queries, log breadcrumbs or tool argument values (ADR-078)
+- Docker image built with uv from `uv.lock`, base images pinned by digest, Debian security updates applied, pip removed (ADR-078)
+- Dependencies upgraded; `pyproject.toml` floors raised to the locked versions
+
+### Added
+- `YOUTRACK_LOG_FILE=-` / `YOUTRACK_ANALYTICS_FILE=-` write logs to stdout (HTTP) or stderr (stdio, headless) instead of files. The Docker image sets both, so `docker logs` shows the server log and tool calls (ADR-079)
+- Startup warning for unknown tool names in `DISABLED_TOOLS`
+- `docker-compose.yml` mounts `./yt-mcp-data` as the server's `~/.yt-mcp` and runs as the host user (`YT_MCP_UID`/`YT_MCP_GID`)
+- `.env.example`
+
+### Fixed
+- Server log lines were written twice, the second time as plain text through the root handler `FastMCP` installs; INFO lines leaked to headless stderr
 
 ## [1.7.0] - 2026-04-07
 

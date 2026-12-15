@@ -38,3 +38,8 @@ NOTES.md
 
 # Sensitive sweep — real patterns live only here (see .sweep-patterns.example)
 .sweep-patterns.local
+
+# Container data from docker-compose.yml (the server's ~/.yt-mcp)
+yt-mcp-data/*
+!yt-mcp-data/.gitkeep
+docker-compose.override.yml

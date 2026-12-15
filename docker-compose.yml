@@ -2,10 +2,10 @@ services:
   youtrack-mcp:
     image: velesnitski/yt-mcp
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
-      - YOUTRACK_URL=https://your-instance.youtrack.cloud
-      - YOUTRACK_TOKEN=perm:your-token-here
+      - YOUTRACK_URL
+      - YOUTRACK_TOKEN
       # Optional:
       # - YOUTRACK_INSTANCES=main,second
       # - YOUTRACK_MAIN_URL=https://main.youtrack.cloud
@@ -14,4 +14,24 @@ services:
       # - YOUTRACK_SECOND_TOKEN=perm:yyy
       # - YOUTRACK_READ_ONLY=true
       # - DISABLED_TOOLS=delete_issue,bulk_update_execute
+      # You can add all additional option into docker-compose.override.yml file
+      # https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/#example
+      # A uid without a passwd entry gets HOME=/; the data dir lives here.
+      - HOME=/home/mcp
+    # ./yt-mcp-data is the server's ~/.yt-mcp: instance id, deadline configs
+    # (managers.json, policy.json), the deadline audit log and monitoring
+    # snapshots. Survives container rebuilds; logs are not there (ADR-079).
+    #
+    # A bind mount keeps host ownership, so the container runs as your user:
+    # set YT_MCP_UID / YT_MCP_GID in .env to `id -u` / `id -g` (default 1000).
+    user: "${YT_MCP_UID:-1000}:${YT_MCP_GID:-1000}"
+    volumes:
+      # An empty, traversable home, so that user reaches the mount below:
+      # images built before 1.43.0 keep /home/mcp at mode 700 for uid 1000.
+      # Nothing the server needs lives there (the venv is /opt/venv).
+      - type: tmpfs
+        target: /home/mcp
+        tmpfs:
+          mode: 0755
+      - ./yt-mcp-data:/home/mcp/.yt-mcp
     restart: unless-stopped

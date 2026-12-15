@@ -37,6 +37,7 @@ def _start(tmp_path, transport, host, extra_env=None):
         "YOUTRACK_LOG_FILE": str(tmp_path / "log"),
         "YOUTRACK_ANALYTICS_FILE": str(tmp_path / "analytics"),
         "SENTRY_DSN": "",
+        "YT_MCP_ALLOWED_HOSTS": "",
     })
     env.update(extra_env or {})
     proc = subprocess.Popen(
@@ -64,11 +65,13 @@ def _stop(proc):
         proc.kill()
 
 
-def _initialize(port, host_header=None):
+def _initialize(port, host_header=None, origin=None):
     headers = {"Accept": "application/json, text/event-stream",
                "Content-Type": "application/json"}
     if host_header:
         headers["Host"] = host_header
+    if origin:
+        headers["Origin"] = origin
     r = httpx.post(f"http://127.0.0.1:{port}/mcp", headers=headers,
                    content=json.dumps(INIT), timeout=10)
     return r
@@ -95,6 +98,53 @@ def test_localhost_bind_keeps_dns_rebinding_protection(tmp_path):
         assert _initialize(port, "attacker.example:80").status_code != 200
     finally:
         _stop(proc)
+
+
+LOCAL_ONLY = {"YT_MCP_ALLOWED_HOSTS": "127.0.0.1,127.0.0.1:*,localhost,localhost:*"}
+
+
+def test_allowed_hosts_protect_a_container_bind(tmp_path):
+    """ADR-078: bound to 0.0.0.0 (a container), YT_MCP_ALLOWED_HOSTS still
+    refuses a re-pointed domain — the DNS-rebinding path from a browser."""
+    proc, port = _start(tmp_path, "streamable-http", "0.0.0.0", LOCAL_ONLY)
+    try:
+        assert _initialize(port, f"127.0.0.1:{port}").status_code == 200
+        assert _initialize(port, f"localhost:{port}").status_code == 200
+        assert _initialize(port, f"attacker.example:{port}").status_code == 421
+        assert _initialize(port, f"127.0.0.1:{port}",
+                           origin="http://attacker.example").status_code == 403
+        assert _initialize(port, f"127.0.0.1:{port}",
+                           origin=f"http://localhost:{port}").status_code == 200
+    finally:
+        _stop(proc)
+
+
+def test_allowed_hosts_apply_to_sse(tmp_path):
+    proc, port = _start(tmp_path, "sse", "0.0.0.0", LOCAL_ONLY)
+    try:
+        r = httpx.get(f"http://127.0.0.1:{port}/sse", timeout=10,
+                      headers={"Host": "attacker.example"})
+        assert r.status_code == 421
+    finally:
+        _stop(proc)
+
+
+def test_allowed_hosts_parsing_adds_the_oauth_host(monkeypatch):
+    from yt_mcp.server import allowed_hosts
+
+    monkeypatch.delenv("YOUTRACK_OAUTH_URL", raising=False)
+    monkeypatch.delenv("YT_MCP_ALLOWED_HOSTS", raising=False)
+    assert allowed_hosts() == []
+
+    monkeypatch.setenv("YT_MCP_ALLOWED_HOSTS", " 127.0.0.1:* , ,localhost ")
+    assert allowed_hosts() == ["127.0.0.1:*", "localhost"]
+
+    monkeypatch.setenv("YOUTRACK_OAUTH_URL", "https://mcp.example.com")
+    assert allowed_hosts() == ["127.0.0.1:*", "localhost", "mcp.example.com"]
+
+    # The OAuth host alone never turns the check on: unset stays unset.
+    monkeypatch.delenv("YT_MCP_ALLOWED_HOSTS")
+    assert allowed_hosts() == []
 
 
 def test_sse_starts_and_announces_endpoint(tmp_path):

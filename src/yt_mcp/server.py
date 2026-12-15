@@ -37,9 +37,11 @@ class ServerBundle:
             await c.aclose()
 
 
-def build_server(stderr_level: int = logging.INFO) -> ServerBundle:
-    """Construct the fully-wired MCP server (logging, Sentry, clients, tools)."""
-    logger = setup_logging(stderr_level)
+def build_server(stderr_level: int = logging.INFO, log_stream=None) -> ServerBundle:
+    """Construct the fully-wired MCP server (logging, Sentry, clients, tools).
+
+    `log_stream` receives the logs set to "-" (ADR-079); stderr when None."""
+    logger = setup_logging(stderr_level, log_stream)
     setup_sentry()
     logger.info("Starting yt-mcp", extra={"instance": INSTANCE_ID})
 
@@ -119,7 +121,8 @@ def main():
     )
     args = parser.parse_args()  # --version exits here, before any construction
 
-    bundle = build_server()
+    # stdout is the protocol channel on stdio; only HTTP frees it for logs.
+    bundle = build_server(log_stream=sys.stderr if args.transport == "stdio" else sys.stdout)
     mcp = bundle.mcp
 
     if args.transport == "stdio":
@@ -134,20 +137,52 @@ def main():
 _LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
+def allowed_hosts() -> list[str]:
+    """Host header values the HTTP transports accept, from
+    YT_MCP_ALLOWED_HOSTS (comma-separated; `host`, `host:port` or `host:*`).
+
+    Empty when unset. When set and OAuth is on, the public OAuth host is
+    added, since claude.ai reaches the server by that name (ADR-078)."""
+    raw = os.environ.get("YT_MCP_ALLOWED_HOSTS", "")
+    hosts = [h.strip() for h in raw.split(",") if h.strip()]
+    oauth_url = os.environ.get("YOUTRACK_OAUTH_URL", "")
+    if hosts and oauth_url:
+        from urllib.parse import urlparse
+        netloc = urlparse(oauth_url).netloc
+        if netloc and netloc not in hosts:
+            hosts.append(netloc)
+    return hosts
+
+
 def http_app(bundle: ServerBundle, transport: str, host: str, port: int):
     """The ASGI app for an HTTP transport, served by uvicorn on every path
     (ADR-074). `FastMCP.run()` takes no host or port since mcp 1.30, so the
     server never builds its own listener.
 
-    The SDK turns on DNS-rebinding protection (localhost Host headers only)
-    when the server is constructed for localhost, which is the default. Bound
-    to any other address (a container's 0.0.0.0), that would refuse every
-    remote client, so it applies only when bound to localhost — the SDK's own
-    rule for a server built with that host."""
+    DNS-rebinding protection (ADR-078): a request whose Host or Origin header
+    is not on the list is refused, so a web page cannot reach the server
+    through a domain it re-points at 127.0.0.1.
+    - YT_MCP_ALLOWED_HOSTS set: exactly those hosts, on any bind address.
+      A container binds 0.0.0.0, so this is the only way to protect it.
+    - Unset, bound to localhost: the SDK's own localhost-only list.
+    - Unset, bound elsewhere: no check, as before — clients reach the server
+      by names it cannot guess. Logged as a warning."""
     mcp = bundle.mcp
     mcp.settings.host, mcp.settings.port = host, port
-    if host not in _LOCAL_HOSTS:
+    hosts = allowed_hosts()
+    if hosts:
+        from mcp.server.transport_security import TransportSecuritySettings
+        mcp.settings.transport_security = TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=hosts,
+            allowed_origins=[f"{scheme}://{h}" for h in hosts for scheme in ("http", "https")],
+        )
+    elif host not in _LOCAL_HOSTS:
         mcp.settings.transport_security = None
+        logging.getLogger("yt_mcp").warning(
+            "DNS-rebinding protection is off: bound to %s with no "
+            "YT_MCP_ALLOWED_HOSTS. Any web page can reach this server through "
+            "a domain that resolves to it.", host)
     mcp_app = mcp.sse_app() if transport == "sse" else mcp.streamable_http_app()
     if not (bundle.oauth_provider and os.environ.get("YOUTRACK_ACCESS_CODE")):
         return mcp_app

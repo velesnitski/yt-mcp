@@ -2,11 +2,14 @@
 
 Logging (errors/warnings):
 - Always to stderr in JSON
-- Always to ~/.yt-mcp/yt-mcp.log (override with YOUTRACK_LOG_FILE)
+- To ~/.yt-mcp/yt-mcp.log (override with YOUTRACK_LOG_FILE)
 
 Analytics (every tool call):
-- Always to ~/.yt-mcp/analytics.log
+- To ~/.yt-mcp/analytics.log (override with YOUTRACK_ANALYTICS_FILE)
 - Sentry breadcrumbs (if SENTRY_DSN is set)
+
+Either file set to "-": that log goes to the process stream instead —
+stdout on the HTTP transports, stderr otherwise (ADR-079).
 
 Each installation gets a persistent instance_id (UUID).
 """
@@ -16,6 +19,7 @@ import json
 import logging
 import logging.handlers
 import os
+import re
 import sys
 import time
 import uuid
@@ -75,10 +79,17 @@ class JSONFormatter(logging.Formatter):
 
 
 class AnalyticsFormatter(logging.Formatter):
-    """Compact JSON formatter for analytics events."""
+    """Compact JSON formatter for analytics events.
+
+    `tagged` adds `"log": "analytics"`, for a stream shared with the error log."""
+
+    def __init__(self, tagged: bool = False):
+        super().__init__()
+        self._tagged = tagged
 
     def format(self, record: logging.LogRecord) -> str:
-        entry = {
+        entry = {"log": "analytics"} if self._tagged else {}
+        entry |= {
             "ts": self.formatTime(record, "%Y-%m-%dT%H:%M:%SZ"),
             "tool": getattr(record, "tool", "?"),
             "duration_ms": getattr(record, "duration_ms", 0),
@@ -97,47 +108,68 @@ class AnalyticsFormatter(logging.Formatter):
         return json.dumps(entry, ensure_ascii=False)
 
 
-def setup_logging(stderr_level: int = logging.INFO) -> logging.Logger:
+STREAM = "-"  # YOUTRACK_LOG_FILE / YOUTRACK_ANALYTICS_FILE value: no file (ADR-079)
+
+
+def _rotating_file_handler(path: str, formatter: logging.Formatter) -> logging.Handler | None:
+    """A size-capped file handler (ADR-026), or None when the file can't be opened."""
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        handler = logging.handlers.RotatingFileHandler(path, maxBytes=2_000_000, backupCount=2)
+    except OSError:
+        return None
+    handler.setFormatter(formatter)
+    return handler
+
+
+def setup_logging(stderr_level: int = logging.INFO, log_stream=None) -> logging.Logger:
     """Configure error logging. Call once at startup.
 
     `stderr_level` lets headless mode keep stderr to warnings (ADR-065); the
     log file still records INFO either way.
+
+    YOUTRACK_LOG_FILE / YOUTRACK_ANALYTICS_FILE set to "-" write that log to
+    `log_stream` instead of a file — a container's log collector reads the
+    process streams, and a file inside the container is lost with it
+    (ADR-079). `log_stream` defaults to stderr: on stdio and in headless mode
+    stdout carries the protocol or the result, so only the HTTP transports
+    pass stdout.
     """
+    log_stream = log_stream or sys.stderr
     logger = logging.getLogger("yt_mcp")
     logger.setLevel(logging.INFO)
+    # Our handlers below are the whole log. FastMCP's constructor calls
+    # logging.basicConfig (an INFO stderr handler on the root logger), so a
+    # propagating record was written a second time as plain text — every
+    # line twice, and INFO on headless stderr past `stderr_level`.
+    logger.propagate = False
 
-    # Stderr handler (always on)
-    stderr_handler = logging.StreamHandler(sys.stderr)
-    stderr_handler.setLevel(stderr_level)
-    stderr_handler.setFormatter(JSONFormatter())
-    logger.addHandler(stderr_handler)
-
-    # File handler (default: ~/.yt-mcp/yt-mcp.log)
     log_file = os.environ.get("YOUTRACK_LOG_FILE", str(_INSTANCE_DIR / "yt-mcp.log"))
-    try:
-        Path(log_file).parent.mkdir(parents=True, exist_ok=True)
-        # Rotate: a long-lived install must not grow logs unboundedly (ADR-026)
-        file_handler = logging.handlers.RotatingFileHandler(
-            log_file, maxBytes=2_000_000, backupCount=2)
-        file_handler.setFormatter(JSONFormatter())
-        logger.addHandler(file_handler)
-    except OSError:
-        pass
+    # One stream handler always; with "-" it is the only one, so nothing is
+    # written twice to the same collector.
+    stream_handler = logging.StreamHandler(log_stream if log_file == STREAM else sys.stderr)
+    stream_handler.setLevel(stderr_level)
+    stream_handler.setFormatter(JSONFormatter())
+    logger.addHandler(stream_handler)
+    if log_file != STREAM:
+        file_handler = _rotating_file_handler(log_file, JSONFormatter())
+        if file_handler:
+            logger.addHandler(file_handler)
 
-    # Analytics logger (separate file, separate logger)
+    # Analytics logger (separate destination, separate logger)
     global _analytics_logger
     _analytics_logger = logging.getLogger("yt_mcp.analytics")
     _analytics_logger.setLevel(logging.INFO)
     _analytics_logger.propagate = False  # Don't send analytics to error log
-    try:
-        analytics_file = os.environ.get("YOUTRACK_ANALYTICS_FILE", str(_ANALYTICS_FILE))
-        Path(analytics_file).parent.mkdir(parents=True, exist_ok=True)
-        ah = logging.handlers.RotatingFileHandler(
-            analytics_file, maxBytes=2_000_000, backupCount=2)
-        ah.setFormatter(AnalyticsFormatter())
+    analytics_file = os.environ.get("YOUTRACK_ANALYTICS_FILE", str(_ANALYTICS_FILE))
+    if analytics_file == STREAM:
+        # Tagged, since it now shares a stream with the error log.
+        ah: logging.Handler | None = logging.StreamHandler(log_stream)
+        ah.setFormatter(AnalyticsFormatter(tagged=True))
+    else:
+        ah = _rotating_file_handler(analytics_file, AnalyticsFormatter())
+    if ah:
         _analytics_logger.addHandler(ah)
-    except OSError:
-        pass
 
     return logger
 
@@ -160,13 +192,22 @@ def setup_sentry() -> None:
             environment=os.environ.get("SENTRY_ENVIRONMENT", "production"),
             traces_sample_rate=0,
             send_default_pii=False,
+            # What leaves the machine is the stack and the error type, not
+            # YouTrack content (ADR-078): frame locals hold issue text and
+            # configs, request bodies hold tool arguments, and the host name
+            # identifies the person running the server.
+            include_local_variables=False,
+            max_request_body_size="never",
+            server_name="yt-mcp",
             before_send=_scrub_event,
+            before_breadcrumb=_scrub_breadcrumb,
         )
         try:
             sentry_sdk.init(**options)
         except TypeError:
-            # A newer SDK that no longer knows an option: retry with the
-            # minimum. The scrubber stays, so nothing personal is sent.
+            # A newer SDK that no longer knows send_default_pii (ADR-076):
+            # retry without it. The privacy options above stay — an SDK that
+            # rejects one of those fails again and Sentry stays off.
             options.pop("send_default_pii", None)
             sentry_sdk.init(**options)
         sentry_sdk.set_tag("instance_id", INSTANCE_ID)
@@ -252,7 +293,52 @@ def _scrub_event(event: dict, hint: dict) -> dict | None:
             key_lower = key.lower()
             if any(s in key_lower for s in ("token", "secret", "password", "dsn")):
                 event["extra"][key] = "[REDACTED]"
+
+    # Query strings carry YouTrack search text and field values: an
+    # httpx.HTTPStatusError's message embeds the full request URL (ADR-078).
+    for exc in (event.get("exception") or {}).get("values") or ():
+        if isinstance(exc.get("value"), str):
+            exc["value"] = strip_url_queries(exc["value"])
+    for key in ("message", "formatted"):
+        if isinstance(logentry.get(key), str):
+            logentry[key] = strip_url_queries(logentry[key])
+    request = event.get("request")
+    if isinstance(request, dict):
+        request.pop("data", None)
+        request.pop("query_string", None)
+        if isinstance(request.get("url"), str):
+            request["url"] = strip_url_queries(request["url"])
     return event
+
+
+_URL_QUERY_RE = re.compile(r"(https?://[^\s'\"?#]+)[?#][^\s'\"]*")
+
+
+def strip_url_queries(text: str) -> str:
+    """Replace the query and fragment of every URL in `text` with a marker."""
+    return _URL_QUERY_RE.sub(r"\1?[filtered]", text)
+
+
+def _scrub_breadcrumb(crumb: dict, hint: dict | None) -> dict | None:
+    """Keep breadcrumbs to what happened, never to what it was about (ADR-078).
+
+    - Log-record breadcrumbs are dropped. Their messages quote YouTrack error
+      text and queries, and httpx logs every request URL at INFO. The local
+      log file keeps them.
+    - HTTP breadcrumbs keep method, path and status; the query goes.
+    - Tool breadcrumbs are built clean by `_add_sentry_breadcrumb`.
+    """
+    if hint and "log_record" in hint:
+        return None
+    data = crumb.get("data")
+    if isinstance(data, dict):
+        for key in ("http.query", "http.fragment"):
+            data.pop(key, None)
+        if isinstance(data.get("url"), str):
+            data["url"] = strip_url_queries(data["url"])
+    if isinstance(crumb.get("message"), str):
+        crumb["message"] = strip_url_queries(crumb["message"])
+    return crumb
 
 
 def _extract_params(kwargs: dict) -> dict:
@@ -262,17 +348,19 @@ def _extract_params(kwargs: dict) -> dict:
 
 def _add_sentry_breadcrumb(
     tool: str, params: dict, duration_ms: int, status: str,
-    response_size: int = 0, error_detail: str = "",
+    response_size: int = 0,
 ) -> None:
-    """Add tool call as Sentry breadcrumb (visible in error context)."""
+    """Add tool call as Sentry breadcrumb (visible in error context).
+
+    Parameter NAMES only, and no error text: the values are search queries,
+    keywords and people, and the error text quotes them (ADR-078). The local
+    analytics log keeps both."""
     if not os.environ.get("SENTRY_DSN"):
         return
     import sentry_sdk
-    data: dict = {"params": params, "duration_ms": duration_ms, "status": status}
+    data: dict = {"params": sorted(params), "duration_ms": duration_ms, "status": status}
     if response_size:
         data["response_size"] = response_size
-    if error_detail:
-        data["error"] = error_detail
     sentry_sdk.add_breadcrumb(
         category="tool",
         message=tool,
@@ -325,6 +413,6 @@ def logged(func):
                     },
                 )
 
-            _add_sentry_breadcrumb(tool_name, params, duration_ms, status, response_size, error_detail)
+            _add_sentry_breadcrumb(tool_name, params, duration_ms, status, response_size)
 
     return wrapper

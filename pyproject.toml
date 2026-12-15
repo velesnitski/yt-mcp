@@ -21,28 +21,30 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Software Development :: Libraries",
 ]
 dependencies = [
     "mcp>=1.30.0,<2.0.0",
-    "httpx[http2]>=0.27.0",
+    "httpx[http2]>=0.29.0",
     # 3.x dropped init options the server passes; an unbounded range let
     # uvx install 3.0.1 and the server died at startup (ADR-076).
-    "sentry-sdk>=2.0,<3",
-    "PyJWT>=2.15.0",
-    "cryptography>=50.0.0",
+    "sentry-sdk>=2.77.0,<3",
+    "PyJWT>=2.15.1",
+    "cryptography>=51.0.0",
     # Transitive via mcp/httpx, pinned explicitly for CVE-2026-63374
     # (TLSStream IDNA 2003 host-name encoding) and CVE-2026-64847.
-    "anyio>=4.14.2",
+    "anyio>=4.16.0",
     # Transitive via sentry-sdk, pinned explicitly for CVE-2026-97687/97688/97689.
     "urllib3>=2.8.0",
     # Transitive via httpx; earlier bundles trust a root with compromised
     # intermediate keys (GHSA-6q48-6c7w-9gw2), ADR-061.
-    "certifi>=2026.10.19",
+    "certifi>=2026.11.20",
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=9.0.3", "pytest-asyncio>=0.24", "pytest-timeout>=2.3"]
+test = ["pytest>=9.2.0", "pytest-asyncio>=1.5.0", "pytest-timeout>=2.4.0"]
 
 [project.urls]
 Homepage = "https://github.com/velesnitski/yt-mcp"

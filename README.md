@@ -352,9 +352,10 @@ Gives MCP clients live access to your YouTrack instance. Instead of opening the 
 | `YOUTRACK_ALLOW_HTTP` | No | Set to `1` to allow non-HTTPS URLs (not recommended) |
 | `YOUTRACK_OAUTH_URL` | No | Public HTTPS URL of this server — enables OAuth for claude.ai connectors |
 | `YOUTRACK_ACCESS_CODE` | No | Access code for OAuth gate — users must enter this code to connect (requires `YOUTRACK_OAUTH_URL`) |
-| `SENTRY_DSN` | No | Sentry DSN for error tracking — just set the env var, SDK is included |
-| `YOUTRACK_LOG_FILE` | No | Error log path (default: `~/.yt-mcp/yt-mcp.log`) |
-| `YOUTRACK_ANALYTICS_FILE` | No | Analytics log path (default: `~/.yt-mcp/analytics.log`) |
+| `YT_MCP_ALLOWED_HOSTS` | No | HTTP transports: comma-separated `Host` header values to accept (`host`, `host:port`, `host:*`), e.g. `127.0.0.1,127.0.0.1:*,localhost,localhost:*`. Blocks DNS rebinding from a browser. Set it whenever the server binds a non-localhost address, as in Docker. The `YOUTRACK_OAUTH_URL` host is added automatically |
+| `SENTRY_DSN` | No | Sentry DSN for error tracking — just set the env var, SDK is included. Reports carry stack traces and error types only: no local variables, request bodies, URL queries, log messages or tool argument values |
+| `YOUTRACK_LOG_FILE` | No | Error log path (default: `~/.yt-mcp/yt-mcp.log`). `-` writes it to the process stream instead of a file: stdout on the HTTP transports, stderr on stdio and headless, where stdout carries MCP or the result. The Docker image sets `-` |
+| `YOUTRACK_ANALYTICS_FILE` | No | Analytics log path (default: `~/.yt-mcp/analytics.log`). `-` works as for `YOUTRACK_LOG_FILE`; stream lines carry `"log": "analytics"` |
 | `YOUTRACK_COMPACT` | No | Set to `1` to strip markdown from tool responses (~60% token savings) |
 | `YOUTRACK_REF_ROUTES` | No | Where bare ticket numbers most likely live, for `resolve_ticket_refs`: `word:instance:KEY,…` (e.g. `ops:main:OPS,web:second:WEB`). A route is tried first when its word is said near the number |
 | `YOUTRACK_GENERIC_WORDS` | No | Extra words, comma-separated, that say little about which ticket is meant (product or protocol names, for example). They weigh less in `find_issues_for_text` / `resolve_ticket_refs` and are never the only evidence of a match. `find_issues_for_text` also treats any word found in 30 or more tickets of the search window this way |
@@ -687,11 +688,19 @@ Bound to `127.0.0.1` or `localhost`, the server accepts only localhost `Host` he
 docker run -d --name youtrack-mcp \
   -e YOUTRACK_URL="https://your-instance.youtrack.cloud" \
   -e YOUTRACK_TOKEN="perm:your-token-here" \
-  -p 8000:8000 \
+  -e YT_MCP_ALLOWED_HOSTS="127.0.0.1,127.0.0.1:*,localhost,localhost:*" \
+  -p 127.0.0.1:8000:8000 \
   velesnitski/yt-mcp
 ```
 
 The server will be available at `http://localhost:8000/sse`.
+
+> The HTTP transports have no authentication unless OAuth is configured:
+> anyone who reaches the port acts with your token. Publish the port on
+> `127.0.0.1`, and keep `YT_MCP_ALLOWED_HOSTS` set — inside the container the
+> server binds `0.0.0.0`, so without it any web page can reach the server
+> through a domain re-pointed at `127.0.0.1` (DNS rebinding). Add the name
+> clients really use, e.g. `mcp.lan:*`, if you publish on another address.
 
 **Using docker-compose:**
 
@@ -702,14 +711,43 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - YOUTRACK_URL=https://your-instance.youtrack.cloud
-      - YOUTRACK_TOKEN=perm:your-token-here
+      - YOUTRACK_URL      # from .env
+      - YOUTRACK_TOKEN    # from .env
+      - HOME=/home/mcp
+    # The server's ~/.yt-mcp (instance id, deadline configs, snapshots),
+    # written as your user: a bind mount keeps host ownership.
+    user: "${YT_MCP_UID:-1000}:${YT_MCP_GID:-1000}"
+    volumes:
+      - type: tmpfs         # traversable home for that user
+        target: /home/mcp
+        tmpfs:
+          mode: 0755
+      - ./yt-mcp-data:/home/mcp/.yt-mcp
     restart: unless-stopped
 ```
 
 ```bash
+cp .env.example .env   # then fill in YOUTRACK_URL and YOUTRACK_TOKEN
+printf 'YT_MCP_UID=%s\nYT_MCP_GID=%s\n' "$(id -u)" "$(id -g)" >> .env
+mkdir -p yt-mcp-data   # must exist and be yours; Docker would create it as root
 docker compose up -d
 ```
+
+> **`.env` is required.** `docker-compose.yml` passes `YOUTRACK_URL` and
+> `YOUTRACK_TOKEN` to the container from it, and takes `YT_MCP_UID` /
+> `YT_MCP_GID` for `user:`. `.env` is git-ignored: it holds your token.
+> Other settings (`DISABLED_TOOLS`, `YOUTRACK_READ_ONLY`, …) reach the
+> container only when listed under `environment:`, with a value, or as a
+> bare name to take the value from `.env`.
+
+The repository's `docker-compose.yml` already has the mount, and
+`yt-mcp-data/` is checked in. What the mount needs:
+- **`user:` set to your ids.** The default is 1000:1000. If your ids differ,
+  set `YT_MCP_UID` and `YT_MCP_GID`, or the server cannot write the directory.
+- **`HOME=/home/mcp`.** A uid without a passwd entry would otherwise get
+  `HOME=/`.
+- **The tmpfs home.** Images before 1.43.0 keep `/home/mcp` at mode 700 for
+  uid 1000, so another uid could not reach the mount.
 
 **Connect MCP clients to the Docker container:**
 
@@ -810,6 +848,9 @@ DISABLED_TOOLS=delete_issue,bulk_update_execute,apply_translations
 ```
 
 This removes the specified tools from the MCP server entirely — clients won't see them.
+A name that matches no tool is ignored with a warning in the log at startup
+(`DISABLED_TOOLS: unknown tool name(s) …`), so a typo does not silently leave
+the tool on. `yt-mcp tools` lists what remains.
 
 ## Requirements
 
