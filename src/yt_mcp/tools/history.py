@@ -8,6 +8,7 @@ from mcp.types import ToolAnnotations
 from yt_mcp.resolver import InstanceResolver
 from yt_mcp.errors import UserInputError
 from yt_mcp.formatters import format_value, parse_issue_id
+from yt_mcp.tools.time_report import _WORK_ITEM_FIELDS, _fetch_work_items, _fmt_minutes, _plural
 
 
 # A YouTrack entity id is `<digits>-<digits>` (e.g. `251-9`). Matching
@@ -16,6 +17,48 @@ from yt_mcp.formatters import format_value, parse_issue_id
 _ENTITY_ID_RE = re.compile(r"^\d+-\d+$")
 
 _WORK_ITEM_TYPES_PATH = "/api/admin/timeTrackingSettings/workItemTypes"
+
+
+async def _work_items_by_query(client, query: str, since: str, until: str) -> str:
+    """Logged time per issue matching `query`, largest first (ADR-078).
+
+    One paged read of the top-level work-items endpoint, the same one the
+    time reports use: it filters by issue query and work date server-side,
+    so there is no per-issue request.
+    """
+    params = {"fields": _WORK_ITEM_FIELDS, "query": query}
+    if since:
+        params["startDate"] = since
+    if until:
+        params["endDate"] = until
+    items, truncated = await _fetch_work_items(client, params)
+    period = f" in {since or '…'} → {until or 'now'}" if since or until else ""
+    if not items:
+        return f"No work items found for `{query}`{period}."
+
+    per_issue: dict[str, dict] = {}
+    for item in items:
+        iid = (item.get("issue") or {}).get("idReadable") or "?"
+        row = per_issue.setdefault(iid, {"minutes": 0, "entries": 0, "authors": set()})
+        row["minutes"] += (item.get("duration") or {}).get("minutes") or 0
+        row["entries"] += 1
+        author = item.get("author") or {}
+        row["authors"].add(author.get("name") or author.get("login") or "?")
+
+    total = sum(r["minutes"] for r in per_issue.values())
+    lines = [f"## Work items for `{query}`{period}", ""]
+    for iid, row in sorted(per_issue.items(), key=lambda kv: (-kv[1]["minutes"], kv[0])):
+        lines.append(
+            f"- **{iid}**: {_fmt_minutes(row['minutes'])} "
+            f"({_plural(row['entries'], 'entry')}, by {', '.join(sorted(row['authors']))})"
+        )
+    lines.append(
+        f"\n**Total:** {_fmt_minutes(total)} across {_plural(len(per_issue), 'issue')}"
+    )
+    if truncated:
+        lines.append(f"_Stopped at {len(items)} entries — narrow the query or dates._")
+    lines.append("_Entries of one issue: get_work_items(issue_id=…)._")
+    return "\n".join(lines)
 
 
 async def _work_type_payload(client, work_type: str) -> dict:
@@ -178,13 +221,19 @@ def register(mcp, resolver: InstanceResolver):
         readOnlyHint=True, destructiveHint=False,
         idempotentHint=True, openWorldHint=True))
     async def get_work_items(
-        issue_id: str,
+        issue_id: str = "",
         instance: str = "",
         since: str = "",
         until: str = "",
         include_text: bool = False,
+        query: str = "",
     ) -> str:
-        """Get time tracking work items for an issue.
+        """Get time tracking work items for one issue, or time totals for
+        every issue matching a query.
+
+        Pass exactly one of `issue_id` (every entry of that issue) or `query`
+        (a YouTrack issue query such as `project: PROJ` — returns logged time
+        per matching issue, largest first; use `since`/`until` to bound it).
 
         Work-item text is truncated by default — entries often carry
         multi-paragraph work journals, which once cost ~4K tokens for a
@@ -196,7 +245,10 @@ def register(mcp, resolver: InstanceResolver):
             since: Only work items dated on/after this day, YYYY-MM-DD (optional)
             until: Only work items dated on/before this day, YYYY-MM-DD (optional)
             include_text: Full work-item notes instead of a 200-char preview
+            query: YouTrack issue query, instead of issue_id
         """
+        if bool(issue_id) == bool(query):
+            raise UserInputError("Pass exactly one of issue_id or query.")
         bounds = {}
         for label, value in (("since", since), ("until", until)):
             if value:
@@ -206,6 +258,10 @@ def register(mcp, resolver: InstanceResolver):
                     )
                 except ValueError:
                     raise UserInputError(f"{label} must be YYYY-MM-DD, got {value!r}")
+
+        if query:
+            return await _work_items_by_query(
+                resolver.resolve(instance), query, since, until)
 
         client = resolver.resolve(instance, issue_id)
         issue_id = parse_issue_id(issue_id)
@@ -260,19 +316,9 @@ def register(mcp, resolver: InstanceResolver):
             work_type = item.get("type", {})
             type_str = f" [{work_type.get('name', '')}]" if work_type and work_type.get("name") else ""
 
-            if minutes >= 60:
-                duration_str = f"{minutes // 60}h {minutes % 60}m" if minutes % 60 else f"{minutes // 60}h"
-            else:
-                duration_str = f"{minutes}m"
+            lines.append(f"- `{item_id}` {date_str}: **{_fmt_minutes(minutes)}** by {author}{type_str}{text_str}")
 
-            lines.append(f"- `{item_id}` {date_str}: **{duration_str}** by {author}{type_str}{text_str}")
-
-        # Total
-        if total_minutes >= 60:
-            total_str = f"{total_minutes // 60}h {total_minutes % 60}m" if total_minutes % 60 else f"{total_minutes // 60}h"
-        else:
-            total_str = f"{total_minutes}m"
-        lines.append(f"\n**Total:** {total_str}")
+        lines.append(f"\n**Total:** {_fmt_minutes(total_minutes)}")
 
         return "\n".join(lines)
 

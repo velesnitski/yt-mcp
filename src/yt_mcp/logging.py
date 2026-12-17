@@ -16,6 +16,7 @@ import json
 import logging
 import logging.handlers
 import os
+import re
 import sys
 import time
 import uuid
@@ -205,15 +206,24 @@ def _walk_exception_chain(exc: BaseException):
                 stack.append(inner)
 
 
+# The MCP framework validates tool arguments before the tool runs and wraps
+# the failure as "Error executing tool X: N validation error for XArguments".
+# A missing or mistyped argument is the caller's mistake (ADR-078).
+_ARGUMENT_VALIDATION_RE = re.compile(r"validation errors? for \w+Arguments")
+
+
 def _is_user_input_error(exc: BaseException) -> bool:
     """True if any exception in the chain is caller-input trouble.
 
     Primary signal is the TYPE (UserInputError — new guards get filtered
     just by raising it); the message patterns remain as a fallback for
-    ValueErrors raised by code that predates the type (ADR-036).
+    ValueErrors raised by code that predates the type (ADR-036). Tool-argument
+    validation by the framework counts too (ADR-078).
     """
     for e in _walk_exception_chain(exc):
         if isinstance(e, UserInputError):
+            return True
+        if _ARGUMENT_VALIDATION_RE.search(str(e)):
             return True
         if isinstance(e, ValueError):
             msg = str(e)
@@ -244,7 +254,8 @@ def _scrub_event(event: dict, hint: dict) -> dict | None:
     # logger.error() call fires before `raise`), so check the log message too.
     logentry = event.get("logentry") or {}
     log_msg = logentry.get("formatted") or logentry.get("message") or ""
-    if log_msg and any(p in log_msg for p in _USER_INPUT_VALUE_ERROR_PATTERNS):
+    if log_msg and (any(p in log_msg for p in _USER_INPUT_VALUE_ERROR_PATTERNS)
+                    or _ARGUMENT_VALIDATION_RE.search(log_msg)):
         return None
 
     if "extra" in event:
