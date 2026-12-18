@@ -5,7 +5,8 @@ from dataclasses import dataclass, field
 @dataclass(frozen=True)
 class YouTrackConfig:
     url: str
-    token: str
+    # Out of repr: error reporters and logs render objects by repr (ADR-079).
+    token: str = field(repr=False)
     read_only: bool = False
     disabled_tools: frozenset[str] = field(default_factory=frozenset)
     max_bulk_results: int = 100

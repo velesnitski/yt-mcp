@@ -49,9 +49,38 @@ def test_any_init_failure_leaves_the_server_running(monkeypatch, capsys):
     assert "Sentry disabled" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("spec", ["sentry-sdk>=2.0,<3"])
-def test_sentry_sdk_is_capped_below_3(spec):
+def test_sentry_sdk_is_capped_below_3():
     import pathlib
+    import re
 
     text = (pathlib.Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
-    assert spec in text
+    assert re.search(r'"sentry-sdk>=2[.\d]*,<3"', text)
+
+
+def test_init_keeps_youtrack_content_out_of_reports(monkeypatch):
+    """ADR-079: no frame locals, no request bodies, no host name, and the
+    breadcrumb filter is installed."""
+    calls = []
+    monkeypatch.setitem(sys.modules, "sentry_sdk", _fake_sdk(lambda **kw: calls.append(kw)))
+    monkeypatch.setenv("SENTRY_DSN", "https://key@example.invalid/1")
+    ytlog.setup_sentry()
+    (opts,) = calls
+    assert opts["include_local_variables"] is False
+    assert opts["max_request_body_size"] == "never"
+    assert opts["server_name"] == "yt-mcp"
+    assert opts["before_breadcrumb"] is ytlog._scrub_breadcrumb
+
+
+def test_retry_after_type_error_keeps_the_privacy_options(monkeypatch):
+    calls = []
+
+    def init(**kw):
+        calls.append(kw)
+        if "send_default_pii" in kw:
+            raise TypeError("Unknown option 'send_default_pii'")
+
+    monkeypatch.setitem(sys.modules, "sentry_sdk", _fake_sdk(init))
+    monkeypatch.setenv("SENTRY_DSN", "https://key@example.invalid/1")
+    ytlog.setup_sentry()
+    assert calls[1]["include_local_variables"] is False
+    assert calls[1]["max_request_body_size"] == "never"

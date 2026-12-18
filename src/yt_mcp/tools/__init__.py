@@ -1,3 +1,5 @@
+import logging
+
 from yt_mcp.config import YouTrackConfig
 from yt_mcp.resolver import InstanceResolver
 from yt_mcp.logging import logged
@@ -158,6 +160,12 @@ def register_all(mcp, resolver: InstanceResolver, config: YouTrackConfig | None 
     # Disabled tools from env
     if config.disabled_tools:
         to_remove.update(config.disabled_tools)
+        # A misspelt name would otherwise leave the tool on without a word.
+        unknown = sorted(config.disabled_tools - set(tools))
+        if unknown:
+            logging.getLogger("yt_mcp").warning(
+                "DISABLED_TOOLS: unknown tool name(s) %s, ignored; "
+                "`yt-mcp tools` lists the names", ", ".join(unknown))
 
     for tool_name in to_remove:
         tools.pop(tool_name, None)

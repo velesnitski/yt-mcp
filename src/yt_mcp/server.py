@@ -8,6 +8,7 @@ module without environment setup.
 import logging
 import os
 from dataclasses import dataclass, field
+from urllib.parse import urlparse
 
 from mcp.server.fastmcp import FastMCP
 from yt_mcp import __version__
@@ -134,20 +135,44 @@ def main():
 _LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
+def allowed_hosts() -> list[str]:
+    """YT_MCP_ALLOWED_HOSTS as a list (`host`, `host:port` or `host:*`).
+
+    When set and OAuth is on, the public OAuth host is added: remote
+    clients reach the server by that name."""
+    hosts = [h.strip() for h in os.environ.get("YT_MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    oauth_host = urlparse(os.environ.get("YOUTRACK_OAUTH_URL", "")).netloc
+    if hosts and oauth_host and oauth_host not in hosts:
+        hosts.append(oauth_host)
+    return hosts
+
+
 def http_app(bundle: ServerBundle, transport: str, host: str, port: int):
     """The ASGI app for an HTTP transport, served by uvicorn on every path
     (ADR-074). `FastMCP.run()` takes no host or port since mcp 1.30, so the
     server never builds its own listener.
 
-    The SDK turns on DNS-rebinding protection (localhost Host headers only)
-    when the server is constructed for localhost, which is the default. Bound
-    to any other address (a container's 0.0.0.0), that would refuse every
-    remote client, so it applies only when bound to localhost — the SDK's own
-    rule for a server built with that host."""
+    DNS-rebinding protection refuses a request whose Host or Origin is not
+    on the list (ADR-079):
+    - YT_MCP_ALLOWED_HOSTS set: exactly those hosts, on any bind address.
+    - Unset, bound to localhost: the SDK's localhost-only list.
+    - Unset, bound elsewhere (a container's 0.0.0.0): no check, since the
+      server cannot guess the names clients use. Logged as a warning."""
     mcp = bundle.mcp
     mcp.settings.host, mcp.settings.port = host, port
-    if host not in _LOCAL_HOSTS:
+    hosts = allowed_hosts()
+    if hosts:
+        from mcp.server.transport_security import TransportSecuritySettings
+        mcp.settings.transport_security = TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=hosts,
+            allowed_origins=[f"{s}://{h}" for h in hosts for s in ("http", "https")],
+        )
+    elif host not in _LOCAL_HOSTS:
         mcp.settings.transport_security = None
+        logging.getLogger("yt_mcp").warning(
+            "DNS-rebinding protection is off: bound to %s with no "
+            "YT_MCP_ALLOWED_HOSTS set.", host)
     mcp_app = mcp.sse_app() if transport == "sse" else mcp.streamable_http_app()
     if not (bundle.oauth_provider and os.environ.get("YOUTRACK_ACCESS_CODE")):
         return mcp_app

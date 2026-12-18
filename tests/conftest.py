@@ -8,7 +8,23 @@ nor read them (a real policy or manager map would change test outcomes on
 one machine only). Every test gets its own directory instead.
 """
 
+import logging
+
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def _restore_yt_mcp_loggers():
+    """setup_logging (via build_server) changes process-wide loggers: it adds
+    handlers and turns propagation off, which would hide later tests' records
+    from caplog. Put both back after every test."""
+    loggers = [logging.getLogger(n) for n in ("yt_mcp", "yt_mcp.analytics")]
+    saved = [(lg, list(lg.handlers), lg.propagate, lg.level) for lg in loggers]
+    yield
+    for lg, handlers, propagate, level in saved:
+        lg.handlers[:] = handlers
+        lg.propagate = propagate
+        lg.setLevel(level)
 
 
 @pytest.fixture(autouse=True)

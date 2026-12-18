@@ -347,7 +347,8 @@ Gives MCP clients live access to your YouTrack instance. Instead of opening the 
 | `YOUTRACK_TOKEN` | Yes | Permanent token (starts with `perm:`) |
 | `YOUTRACK_INSTANCES` | No | Comma-separated instance names for multi-instance setup (e.g., `main,second`) |
 | `YOUTRACK_READ_ONLY` | No | Set to `true` to disable all write operations |
-| `DISABLED_TOOLS` | No | Comma-separated list of tools to disable (e.g., `delete_issue,bulk_update_execute`) |
+| `DISABLED_TOOLS` | No | Comma-separated list of tools to disable (e.g., `delete_issue,bulk_update_execute`). Unknown names are logged at startup |
+| `YT_MCP_ALLOWED_HOSTS` | No | HTTP transports: the `Host`/`Origin` values to accept, comma-separated (`host`, `host:port`, `host:*`), on any bind address |
 | `YOUTRACK_MAX_BULK_RESULTS` | No | Maximum issues per bulk operation (default: `100`) |
 | `YOUTRACK_ALLOW_HTTP` | No | Set to `1` to allow non-HTTPS URLs (not recommended) |
 | `YOUTRACK_OAUTH_URL` | No | Public HTTPS URL of this server — enables OAuth for claude.ai connectors |
@@ -661,7 +662,7 @@ The server will be available at `http://localhost:8000/mcp`.
 | `--host` | `0.0.0.0` | Host to bind to |
 | `--port` | `8000` | Port to bind to |
 
-Bound to `127.0.0.1` or `localhost`, the server accepts only localhost `Host` headers (DNS-rebinding protection). Bound to any other address, such as `0.0.0.0` in a container, it accepts clients that reach it by any name.
+Bound to `127.0.0.1` or `localhost`, the server accepts only localhost `Host` headers (DNS-rebinding protection). Bound to any other address, such as `0.0.0.0` in a container, it accepts clients that reach it by any name and logs a warning, unless `YT_MCP_ALLOWED_HOSTS` lists the names to accept, e.g. `YT_MCP_ALLOWED_HOSTS=localhost:*,127.0.0.1:*` for a container published on localhost.
 
 ### n8n setup
 

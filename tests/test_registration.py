@@ -1,3 +1,4 @@
+import logging
 import os
 from unittest.mock import patch, AsyncMock, MagicMock
 
@@ -150,6 +151,38 @@ class TestToolRegistration:
         tools = _get_tool_names(mcp)
         assert "search_issues" not in tools
         assert "get_impact_map" not in tools
+
+    def test_unknown_disabled_tool_is_logged(self, caplog):
+        """A misspelt DISABLED_TOOLS name leaves the tool on: say so."""
+        mcp = FastMCP("test")
+        config = YouTrackConfig(
+            url="https://test.youtrack.cloud",
+            token="perm:test",
+            disabled_tools=frozenset({"delete_issue", "delete_isue", "no_such_tool"}),
+        )
+        with caplog.at_level(logging.WARNING, logger="yt_mcp"):
+            register_all(mcp, _make_resolver(), config)
+
+        warnings = [r.getMessage() for r in caplog.records
+                    if r.levelno == logging.WARNING and "DISABLED_TOOLS" in r.getMessage()]
+        assert len(warnings) == 1
+        assert "delete_isue, no_such_tool" in warnings[0]
+        assert "delete_issue," not in warnings[0]
+        assert "delete_issue" not in _get_tool_names(mcp)
+
+    def test_known_disabled_tools_log_nothing(self, caplog):
+        """Names hidden by the core toolset still count as known."""
+        mcp = FastMCP("test")
+        config = YouTrackConfig(
+            url="https://test.youtrack.cloud",
+            token="perm:test",
+            toolset="core",
+            disabled_tools=frozenset({"delete_issue", "get_impact_map"}),
+        )
+        with caplog.at_level(logging.WARNING, logger="yt_mcp"):
+            register_all(mcp, _make_resolver(), config)
+
+        assert not [r for r in caplog.records if "DISABLED_TOOLS" in r.getMessage()]
 
     def test_write_tools_set_complete(self):
         """Verify WRITE_TOOLS contains all tools that modify data."""

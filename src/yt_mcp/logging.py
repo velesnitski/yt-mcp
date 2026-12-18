@@ -106,6 +106,8 @@ def setup_logging(stderr_level: int = logging.INFO) -> logging.Logger:
     """
     logger = logging.getLogger("yt_mcp")
     logger.setLevel(logging.INFO)
+    # FastMCP() adds a root stderr handler; propagating wrote each line twice.
+    logger.propagate = False
 
     # Stderr handler (always on)
     stderr_handler = logging.StreamHandler(sys.stderr)
@@ -161,7 +163,13 @@ def setup_sentry() -> None:
             environment=os.environ.get("SENTRY_ENVIRONMENT", "production"),
             traces_sample_rate=0,
             send_default_pii=False,
+            # Reports carry the stack and the error type, not YouTrack
+            # content or the machine's name (ADR-079).
+            include_local_variables=False,
+            max_request_body_size="never",
+            server_name="yt-mcp",
             before_send=_scrub_event,
+            before_breadcrumb=_scrub_breadcrumb,
         )
         try:
             sentry_sdk.init(**options)
@@ -263,7 +271,48 @@ def _scrub_event(event: dict, hint: dict) -> dict | None:
             key_lower = key.lower()
             if any(s in key_lower for s in ("token", "secret", "password", "dsn")):
                 event["extra"][key] = "[REDACTED]"
+
+    # Query strings carry search text and field values; an HTTP status
+    # error's message quotes the full request URL (ADR-079).
+    for exc in (event.get("exception") or {}).get("values") or ():
+        if isinstance(exc.get("value"), str):
+            exc["value"] = strip_url_queries(exc["value"])
+    for key in ("message", "formatted"):
+        if isinstance(logentry.get(key), str):
+            logentry[key] = strip_url_queries(logentry[key])
+    request = event.get("request")
+    if isinstance(request, dict):
+        request.pop("data", None)
+        request.pop("query_string", None)
+        if isinstance(request.get("url"), str):
+            request["url"] = strip_url_queries(request["url"])
     return event
+
+
+_URL_QUERY_RE = re.compile(r"(https?://[^\s'\"?#]+)[?#][^\s'\"]*")
+
+
+def strip_url_queries(text: str) -> str:
+    """Replace the query and fragment of every URL in `text` with a marker."""
+    return _URL_QUERY_RE.sub(r"\1?[filtered]", text)
+
+
+def _scrub_breadcrumb(crumb: dict, hint: dict | None) -> dict | None:
+    """Breadcrumbs say what happened, not what it was about (ADR-079).
+
+    Log-record breadcrumbs are dropped: they quote error text and every
+    request URL. HTTP breadcrumbs keep method, path and status."""
+    if hint and "log_record" in hint:
+        return None
+    data = crumb.get("data")
+    if isinstance(data, dict):
+        for key in ("http.query", "http.fragment"):
+            data.pop(key, None)
+        if isinstance(data.get("url"), str):
+            data["url"] = strip_url_queries(data["url"])
+    if isinstance(crumb.get("message"), str):
+        crumb["message"] = strip_url_queries(crumb["message"])
+    return crumb
 
 
 def _extract_params(kwargs: dict) -> dict:
@@ -273,17 +322,18 @@ def _extract_params(kwargs: dict) -> dict:
 
 def _add_sentry_breadcrumb(
     tool: str, params: dict, duration_ms: int, status: str,
-    response_size: int = 0, error_detail: str = "",
+    response_size: int = 0,
 ) -> None:
-    """Add tool call as Sentry breadcrumb (visible in error context)."""
+    """Add tool call as Sentry breadcrumb (visible in error context).
+
+    Parameter names only, no values and no error text: those are queries,
+    ticket keys and people (ADR-079). The local analytics log keeps both."""
     if not os.environ.get("SENTRY_DSN"):
         return
     import sentry_sdk
-    data: dict = {"params": params, "duration_ms": duration_ms, "status": status}
+    data: dict = {"params": sorted(params), "duration_ms": duration_ms, "status": status}
     if response_size:
         data["response_size"] = response_size
-    if error_detail:
-        data["error"] = error_detail
     sentry_sdk.add_breadcrumb(
         category="tool",
         message=tool,
@@ -336,6 +386,6 @@ def logged(func):
                     },
                 )
 
-            _add_sentry_breadcrumb(tool_name, params, duration_ms, status, response_size, error_detail)
+            _add_sentry_breadcrumb(tool_name, params, duration_ms, status, response_size)
 
     return wrapper
