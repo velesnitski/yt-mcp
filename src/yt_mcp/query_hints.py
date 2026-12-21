@@ -35,8 +35,21 @@ SYNTAX_TIPS = (
     "Common causes: a multi-word value without braces (`State: {In Progress}`); "
     "a user given by display name instead of login (`Assignee: jdoe` — "
     "search_users finds it); a field or value name this project does not "
-    "have (get_project_fields lists them)."
+    "have (get_project_fields lists them); an issue ID that does not exist "
+    "(`#PROJ-1 or #PROJ-999999`), which fails the whole query (Q18)."
 )
+
+# `visible to:` reads like an access check but matches only issues with an
+# explicit visibility restriction (ADR-080).
+_VISIBLE_TO = re.compile(r"\bvisible\s+to\s*:", re.IGNORECASE)
+
+
+def visible_to_note(query: str, count: int) -> str:
+    """A hint for an empty `visible to:` result, else ""."""
+    if count or not _VISIBLE_TO.search(query):
+        return ""
+    return ("\n\n_`visible to:` matches only issues restricted to that user or "
+            "group, not every issue they can read; who_can_read checks access._")
 
 
 def project_names(query: str) -> list[str]:

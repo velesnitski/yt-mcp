@@ -139,3 +139,11 @@ def with_fields(path: str, fields: str = CREATE_FIELDS) -> str:
     """Append a fields selector to an entity-creating POST path."""
     sep = "&" if "?" in path else "?"
     return f"{path}{sep}fields={fields}"
+
+
+# --- Q19: assignedRoles shape (YouTrack 2026.1) ----------------------------
+# No top-level `project`: the project sits in `scope(project(id))`, and a
+# permission's key is its `id` (Permission has no `key`). Reading role
+# assignments needs Update Project on the token. ADR-080.
+READ_ISSUE = "JetBrains.YouTrack.READ_ISSUE"
+ROLE_FIELDS = "id,role(id,name,permissions(id)),holder(id,login,name,$type),scope(id,project(id),$type)"

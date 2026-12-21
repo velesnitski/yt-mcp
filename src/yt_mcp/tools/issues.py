@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from mcp.types import ToolAnnotations
 from yt_mcp import lookups
 from yt_mcp.fanout import READ_CONCURRENCY, bounded_map
+from yt_mcp.query_hints import visible_to_note
 from yt_mcp.resolver import InstanceResolver
 from yt_mcp.errors import UserInputError, YouTrackPermissionError
 from yt_mcp.formatters import LIST_FIELDS, format_issue_list, format_issue_detail, _resolve_state, _resolve_assignee, _get_custom_field, parse_issue_id, compact_lines, normalize_issue, split_service_comments, clip_text
@@ -147,6 +148,9 @@ def register(mcp, resolver: InstanceResolver):
         Each issue with links gets a `↳ links:` line listing the linked
         issues and their state (dependencies, subtasks, duplicates).
 
+        `visible to: login` matches only issues restricted to that user or
+        group, not every issue they can read; who_can_read checks access.
+
         Args:
             query: YouTrack search query
             max_results: Max results (default: 50)
@@ -165,7 +169,7 @@ def register(mcp, resolver: InstanceResolver):
 
         count = len(data)
         if count == 0:
-            return result
+            return result + visible_to_note(query, 0)
         header = f"**Found: {count} issues**"
         if count >= max_results:
             header += f" (showing first {max_results}, more may exist)"
@@ -1125,6 +1129,9 @@ def register(mcp, resolver: InstanceResolver):
     async def count_issues(query: str, instance: str = "") -> str:
         """Count issues matching a YouTrack query.
 
+        `visible to: login` counts only issues restricted to that user or
+        group, not every issue they can read; who_can_read checks access.
+
         Args:
             query: YouTrack search query
             instance: YouTrack instance (optional)
@@ -1144,7 +1151,7 @@ def register(mcp, resolver: InstanceResolver):
         except (httpx.HTTPError, ValueError):
             exact = None
         if exact is not None:
-            return f"**{exact}** issues match query: `{query}`"
+            return f"**{exact}** issues match query: `{query}`" + visible_to_note(query, exact)
         data = await client.get(
             "/api/issues",
             params={
@@ -1155,4 +1162,4 @@ def register(mcp, resolver: InstanceResolver):
         )
         count = len(data)
         suffix = "+" if count >= 500 else ""
-        return f"**{count}{suffix}** issues match query: `{query}`"
+        return f"**{count}{suffix}** issues match query: `{query}`" + visible_to_note(query, count)

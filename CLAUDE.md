@@ -1,6 +1,6 @@
 # yt-mcp
 
-YouTrack MCP server. 87 tools across 22 modules.
+YouTrack MCP server. 88 tools across 22 modules.
 
 ## Build & test
 

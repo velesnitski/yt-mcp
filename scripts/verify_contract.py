@@ -27,6 +27,8 @@ import sys
 
 import httpx
 
+from yt_mcp.contract import ROLE_FIELDS
+
 OK, REJECT = "ok", "reject"
 
 
@@ -83,7 +85,26 @@ def build_probes(a: str, b: str) -> list[tuple[str, str, str, str]]:
          f"project: {a} due date: {win}", REJECT),
         ("ADR-050", "NEGATIVE: OR-composed ranges",
          f"project: {a} (updated: {win} or resolved date: {win})", REJECT),
+        ("Q18", "NEGATIVE: batch with an unknown id",
+         f"#{a}-1 or #{a}-999999999", REJECT),
     ]
+
+
+def probe_roles(client: httpx.Client, base: str) -> str | None:
+    """Q19: assignedRoles takes ROLE_FIELDS and puts the project in scope.
+    None when it agrees (or the token may not read roles), else a mismatch."""
+    r = client.get(f"{base}/api/assignedRoles", params={"fields": ROLE_FIELDS, "$top": "20"})
+    if r.status_code in (401, 403):
+        print("  - [Q19     ] assignedRoles shape: skipped, the token lacks Update Project")
+        return None
+    if r.status_code >= 400:
+        return f"[Q19] assignedRoles refused ROLE_FIELDS: HTTP {r.status_code}"
+    scoped = [x.get("scope") or {} for x in r.json()]
+    projects = [s for s in scoped if s.get("$type") == "ProjectScope"]
+    if projects and not all((s.get("project") or {}).get("id") for s in projects):
+        return "[Q19] a ProjectScope role came back without scope.project.id"
+    print(f"  ✓ [Q19     ] assignedRoles shape ({len(projects)} project roles checked)")
+    return None
 
 
 def probe(client: httpx.Client, base: str, query: str) -> tuple[bool, str]:
@@ -123,6 +144,9 @@ def main() -> int:
                         else "a shape believed rejected now works; the entry may be retractable"
                     )
                 )
+        roles_mismatch = probe_roles(client, base)
+        if roles_mismatch:
+            mismatches.append(roles_mismatch)
 
     print()
     if mismatches:

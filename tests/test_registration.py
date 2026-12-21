@@ -47,7 +47,7 @@ class TestToolRegistration:
         register_all(mcp, resolver, config)
 
         tools = _get_tool_names(mcp)
-        assert len(tools) == 87, f"Expected 87 tools, got {len(tools)}: {sorted(tools)}"
+        assert len(tools) == 88, f"Expected 88 tools, got {len(tools)}: {sorted(tools)}"
 
     def test_expected_tools_present(self):
         mcp = FastMCP("test")
@@ -82,7 +82,7 @@ class TestToolRegistration:
             "get_team_pulse", "get_multi_team_pulse", "get_stuck_handoffs",
             "get_impact_map", "get_deadline_impact",
             "monthly_time_report_by_user", "user_time_summary", "get_release_calendar",
-            "get_current_user", "get_instance_url", "search_users",
+            "get_current_user", "get_instance_url", "search_users", "who_can_read",
             "search_articles", "get_article", "create_article",
             "update_article", "delete_article",
             "add_article_comment", "update_article_comment", "delete_article_comment",
@@ -210,7 +210,7 @@ class TestToolRegistration:
         register_all(mcp, resolver, config=None)
 
         tools = _get_tool_names(mcp)
-        assert len(tools) == 87
+        assert len(tools) == 88
 
 
 class TestCoreToolset:
@@ -244,7 +244,7 @@ class TestCoreToolset:
         assert "create_issue" not in names
 
     def test_full_unchanged(self):
-        assert len(self._register(toolset="full")) == 87
+        assert len(self._register(toolset="full")) == 88
 
 
 class TestToolAnnotations:

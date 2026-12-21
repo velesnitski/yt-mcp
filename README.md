@@ -4,7 +4,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/velesnitski/yt-mcp)](https://github.com/velesnitski/yt-mcp/releases)
-[![Tools](https://img.shields.io/badge/tools-87-purple.svg)](#available-tools-87)
+[![Tools](https://img.shields.io/badge/tools-88-purple.svg)](#available-tools-88)
 [![Docker](https://img.shields.io/badge/docker-velesnitski%2Fyt--mcp-blue?logo=docker)](https://hub.docker.com/r/velesnitski/yt-mcp)
 [![Stars](https://img.shields.io/github/stars/velesnitski/yt-mcp?style=social)](https://github.com/velesnitski/yt-mcp/stargazers)
 [![M8ven Score](https://m8ven.ai/badge/mcp/velesnitski-yt-mcp-v541q4?v=2bf82a8ce8a539e6d1b8574f35349a29)](https://m8ven.ai/mcp/velesnitski-yt-mcp-v541q4)
@@ -195,7 +195,7 @@ Gives MCP clients live access to your YouTrack instance. Instead of opening the 
 - *"Log 2 hours of development on PROJ-1828"*
 - *"Find articles about deployment"*
 
-### Available tools (87)
+### Available tools (88)
 
 #### Issues (22)
 
@@ -257,7 +257,7 @@ Gives MCP clients live access to your YouTrack instance. Instead of opening the 
 | `add_issues_to_sprint` | Assign issues to a sprint via YouTrack commands |
 | `get_active_sprint_issues` | Issues in a board's currently active sprint |
 
-#### Projects, users & instances (6)
+#### Projects, users & instances (7)
 
 | Tool | Description |
 |---|---|
@@ -265,6 +265,7 @@ Gives MCP clients live access to your YouTrack instance. Instead of opening the 
 | `get_project_fields` | List custom fields with required status and valid values (use before `create_issue`) |
 | `get_current_user` | Get the authenticated user's profile |
 | `search_users` | Search users by name, login, or email |
+| `who_can_read` | Can a user read an issue, and why: role, how it is held, visibility |
 | `get_instance_url` | The configured instance URL, for building issue links |
 | `list_instances` | Every configured instance with its URL and project keys, for routing ticket numbers |
 
@@ -413,7 +414,7 @@ printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{
     uvx --from git+https://github.com/velesnitski/yt-mcp yt-mcp
 ```
 
-You should see all 87 tools listed.
+You should see all 88 tools listed.
 
 ## Setup for Windows
 
@@ -591,7 +592,7 @@ Put it behind a reverse proxy (Caddy, nginx, Cloudflare Tunnel) for HTTPS.
 
 ### 3. Use it
 
-Start a conversation in claude.ai and ask about your YouTrack issues. All 87 tools are available.
+Start a conversation in claude.ai and ask about your YouTrack issues. All 88 tools are available.
 
 > Without `YOUTRACK_OAUTH_URL`, OAuth is disabled and the server works in standard mode (stdio/SSE without auth) — no changes to existing setups.
 
