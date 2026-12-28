@@ -25,6 +25,41 @@ def _record(**extra):
     return rec
 
 
+class TestNormalStreamableDisconnectFilter:
+    def test_only_the_sdk_normal_disconnect_record_is_filtered(
+        self, tmp_path, monkeypatch, caplog,
+    ):
+        from anyio import BrokenResourceError, ClosedResourceError
+
+        monkeypatch.setenv("YOUTRACK_LOG_FILE", str(tmp_path / "yt-mcp.log"))
+        monkeypatch.setenv("YOUTRACK_ANALYTICS_FILE", str(tmp_path / "analytics.log"))
+        ytlog.setup_logging()
+        logger = stdlib_logging.getLogger("mcp.server.streamable_http")
+
+        def record(message, exception, name="mcp.server.streamable_http"):
+            try:
+                raise exception
+            except Exception:
+                return stdlib_logging.LogRecord(
+                    name=name, level=stdlib_logging.ERROR, pathname=__file__,
+                    lineno=1, msg=message, args=(), exc_info=sys.exc_info(),
+                )
+
+        logger.handle(record("Error in standalone SSE writer", ClosedResourceError()))
+        assert caplog.records == []
+
+        logger.handle(record("Error in standalone SSE writer", BrokenResourceError()))
+        logger.handle(record("Error in request handler", ClosedResourceError()))
+        logger.handle(record(
+            "Error in standalone SSE writer", ClosedResourceError(), name="mcp.server.other",
+        ))
+        assert [entry.getMessage() for entry in caplog.records] == [
+            "Error in standalone SSE writer",
+            "Error in request handler",
+            "Error in standalone SSE writer",
+        ]
+
+
 class TestJSONFormatter:
     """The operational log line."""
 
