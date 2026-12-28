@@ -36,5 +36,8 @@ TASKS.md
 TODO.md
 NOTES.md
 
+#local configuration
+docker-compose.override.yml
+
 # Sensitive sweep — real patterns live only here (see .sweep-patterns.example)
 .sweep-patterns.local
