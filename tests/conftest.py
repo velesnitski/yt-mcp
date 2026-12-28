@@ -15,16 +15,23 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _restore_yt_mcp_loggers():
-    """setup_logging (via build_server) changes process-wide loggers: it adds
-    handlers and turns propagation off, which would hide later tests' records
-    from caplog. Put both back after every test."""
-    loggers = [logging.getLogger(n) for n in ("yt_mcp", "yt_mcp.analytics")]
-    saved = [(lg, list(lg.handlers), lg.propagate, lg.level) for lg in loggers]
+    """Restore process-wide logger state after each test.
+
+    setup_logging (via build_server) adds handlers and changes propagation;
+    the MCP HTTP logger also gets a narrow normal-disconnect filter. Restoring
+    all of these keeps later caplog assertions independent.
+    """
+    loggers = [logging.getLogger(n) for n in (
+        "yt_mcp", "yt_mcp.analytics", "mcp.server.streamable_http",
+    )]
+    saved = [(lg, list(lg.handlers), lg.propagate, lg.level, list(lg.filters))
+             for lg in loggers]
     yield
-    for lg, handlers, propagate, level in saved:
+    for lg, handlers, propagate, level, filters in saved:
         lg.handlers[:] = handlers
         lg.propagate = propagate
         lg.setLevel(level)
+        lg.filters[:] = filters
 
 
 @pytest.fixture(autouse=True)

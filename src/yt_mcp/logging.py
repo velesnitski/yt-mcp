@@ -56,6 +56,26 @@ INSTANCE_ID = _get_instance_id()
 _analytics_logger: logging.Logger | None = None
 
 
+class _NormalStreamableDisconnectFilter(logging.Filter):
+    """Drop the MCP SDK's error log for a normal session shutdown.
+
+    With MCP 1.30 and AnyIO 4.16+, the standalone SSE writer can observe a
+    memory stream closed by session teardown as ``ClosedResourceError``. The
+    SDK logs that expected disconnect at ERROR, which also forwards it to
+    Sentry. Keep the filter narrow so other transport failures remain visible.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if (record.name != "mcp.server.streamable_http"
+                or record.getMessage() != "Error in standalone SSE writer"
+                or record.exc_info is None):
+            return True
+        return type(record.exc_info[1]).__name__ != "ClosedResourceError"
+
+
+_NORMAL_STREAMABLE_DISCONNECT_FILTER = _NormalStreamableDisconnectFilter()
+
+
 class JSONFormatter(logging.Formatter):
     """Structured JSON log formatter."""
 
@@ -108,6 +128,12 @@ def setup_logging(stderr_level: int = logging.INFO) -> logging.Logger:
     logger.setLevel(logging.INFO)
     # FastMCP() adds a root stderr handler; propagating wrote each line twice.
     logger.propagate = False
+
+    # The MCP logger propagates to root handlers, including Sentry's logging
+    # integration. Filter only its known normal-disconnect record here.
+    mcp_http_logger = logging.getLogger("mcp.server.streamable_http")
+    if _NORMAL_STREAMABLE_DISCONNECT_FILTER not in mcp_http_logger.filters:
+        mcp_http_logger.addFilter(_NORMAL_STREAMABLE_DISCONNECT_FILTER)
 
     # Stderr handler (always on)
     stderr_handler = logging.StreamHandler(sys.stderr)
