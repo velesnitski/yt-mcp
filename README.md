@@ -697,21 +697,17 @@ The server will be available at `http://localhost:8000/sse`.
 
 **Using docker-compose:**
 
-```yaml
-services:
-  youtrack-mcp:
-    image: velesnitski/yt-mcp
-    ports:
-      - "8000:8000"
-    environment:
-      - YOUTRACK_URL=https://your-instance.youtrack.cloud
-      - YOUTRACK_TOKEN=perm:your-token-here
-    restart: unless-stopped
-```
+The repository's [`docker-compose.yml`](docker-compose.yml) runs the same image, published on localhost, with the server's data kept in `./yt-mcp-data`. From a clone of the repository:
 
 ```bash
+cp .env.example .env   # then fill in YOUTRACK_URL and YOUTRACK_TOKEN
+printf 'YT_MCP_UID=%s\nYT_MCP_GID=%s\n' "$(id -u)" "$(id -g)" >> .env
 docker compose up -d
 ```
+
+- **`.env` is required** and git-ignored: it holds your token. Other settings (`DISABLED_TOOLS`, `YOUTRACK_READ_ONLY`, …) reach the container only when listed under `environment:`, with a value or as a bare name that takes its value from `.env`. Put such changes in `docker-compose.override.yml`, which is git-ignored too.
+- **`./yt-mcp-data` is the server's `~/.yt-mcp`:** instance id, deadline configs and audit log, snapshots. It survives container rebuilds. The container runs as `YT_MCP_UID:YT_MCP_GID` (default `1000:1000`), which must be the owner of that directory.
+- **The port is published on `127.0.0.1` only**, and the server accepts only localhost `Host` headers. The HTTP transports have no authentication unless OAuth is configured, so anyone who reaches the port acts with your token. To serve other machines, change `ports:` and set `YT_MCP_ALLOWED_HOSTS` in `.env` to the names clients use, e.g. `mcp.lan:*`. The same goes for another container on the Compose network: `youtrack-mcp:*`.
 
 **Connect MCP clients to the Docker container:**
 
