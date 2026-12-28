@@ -59,6 +59,13 @@ class TestNormalStreamableDisconnectFilter:
             "Error in standalone SSE writer",
         ]
 
+    def test_the_message_without_an_exception_passes(self, tmp_path, monkeypatch, caplog):
+        monkeypatch.setenv("YOUTRACK_LOG_FILE", str(tmp_path / "yt-mcp.log"))
+        monkeypatch.setenv("YOUTRACK_ANALYTICS_FILE", str(tmp_path / "analytics.log"))
+        ytlog.setup_logging()
+        stdlib_logging.getLogger("mcp.server.streamable_http").error("Error in standalone SSE writer")
+        assert [r.getMessage() for r in caplog.records] == ["Error in standalone SSE writer"]
+
 
 class TestJSONFormatter:
     """The operational log line."""
