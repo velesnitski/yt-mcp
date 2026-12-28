@@ -45,5 +45,3 @@ docker-compose.override.yml
 # Container data from docker-compose.yml (the server's ~/.yt-mcp)
 yt-mcp-data/*
 !yt-mcp-data/.gitkeep
-# Local Compose settings
-docker-compose.override.yml

@@ -35,4 +35,6 @@ Follow-up to PR #7; ADR-079 left this topic for a separate change.
   machines must also change `ports:` and set `YT_MCP_ALLOWED_HOSTS`. A
   client on the Compose network needs `youtrack-mcp:*` in that list.
 - The data survives container rebuilds and is readable on the host.
-- The file works with the published image as is; no image change is needed.
+- It needs an image built from 1.45.0 or later: the one on Docker Hub
+  (1.7.0) does not start on the HTTP transports (fixed in ADR-074) and
+  does not know `YT_MCP_ALLOWED_HOSTS`.
