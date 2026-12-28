@@ -355,8 +355,8 @@ Gives MCP clients live access to your YouTrack instance. Instead of opening the 
 | `YOUTRACK_OAUTH_URL` | No | Public HTTPS URL of this server — enables OAuth for claude.ai connectors |
 | `YOUTRACK_ACCESS_CODE` | No | Access code for OAuth gate — users must enter this code to connect (requires `YOUTRACK_OAUTH_URL`) |
 | `SENTRY_DSN` | No | Sentry DSN for error tracking — just set the env var, SDK is included |
-| `YOUTRACK_LOG_FILE` | No | Error log path (default: `~/.yt-mcp/yt-mcp.log`) |
-| `YOUTRACK_ANALYTICS_FILE` | No | Analytics log path (default: `~/.yt-mcp/analytics.log`) |
+| `YOUTRACK_LOG_FILE` | No | Error log path (default: `~/.yt-mcp/yt-mcp.log`). `-` writes it to the process stream instead of a file: stdout on the HTTP transports, stderr on stdio and headless, where stdout carries MCP or the result. The Docker image sets `-` |
+| `YOUTRACK_ANALYTICS_FILE` | No | Analytics log path (default: `~/.yt-mcp/analytics.log`). `-` works as for `YOUTRACK_LOG_FILE`; stream lines carry `"log": "analytics"` |
 | `YOUTRACK_COMPACT` | No | Set to `1` to strip markdown from tool responses (~60% token savings) |
 | `YOUTRACK_REF_ROUTES` | No | Where bare ticket numbers most likely live, for `resolve_ticket_refs`: `word:instance:KEY,…` (e.g. `ops:main:OPS,web:second:WEB`). A route is tried first when its word is said near the number |
 | `YOUTRACK_GENERIC_WORDS` | No | Extra words, comma-separated, that say little about which ticket is meant (product or protocol names, for example). They weigh less in `find_issues_for_text` / `resolve_ticket_refs` and are never the only evidence of a match. `find_issues_for_text` also treats any word found in 30 or more tickets of the search window this way |
@@ -792,6 +792,8 @@ All logs are stored **locally** on your machine at `~/.yt-mcp/`:
 
 - `yt-mcp.log` — errors and warnings (JSON)
 - `analytics.log` — tool call names, timing, and project codes (JSON)
+
+The Docker image writes both to the container's output instead (`YOUTRACK_LOG_FILE=-`, `YOUTRACK_ANALYTICS_FILE=-`), so `docker logs` shows them.
 
 **No data is sent externally** unless you explicitly set `SENTRY_DSN`. Logs never contain tokens, passwords, issue content, or descriptions — only tool names, project codes, and error messages (truncated to 200 chars).
 

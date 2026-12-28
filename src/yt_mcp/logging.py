@@ -2,11 +2,14 @@
 
 Logging (errors/warnings):
 - Always to stderr in JSON
-- Always to ~/.yt-mcp/yt-mcp.log (override with YOUTRACK_LOG_FILE)
+- To ~/.yt-mcp/yt-mcp.log (override with YOUTRACK_LOG_FILE)
 
 Analytics (every tool call):
-- Always to ~/.yt-mcp/analytics.log
+- To ~/.yt-mcp/analytics.log (override with YOUTRACK_ANALYTICS_FILE)
 - Sentry breadcrumbs (if SENTRY_DSN is set)
+
+Either file set to "-": that log goes to the process stream instead:
+stdout on the HTTP transports, stderr otherwise (ADR-081).
 
 Each installation gets a persistent instance_id (UUID).
 """
@@ -76,10 +79,17 @@ class JSONFormatter(logging.Formatter):
 
 
 class AnalyticsFormatter(logging.Formatter):
-    """Compact JSON formatter for analytics events."""
+    """Compact JSON formatter for analytics events.
+
+    `tagged` adds `"log": "analytics"`, for a stream shared with the error log."""
+
+    def __init__(self, tagged: bool = False):
+        super().__init__()
+        self._tagged = tagged
 
     def format(self, record: logging.LogRecord) -> str:
-        entry = {
+        entry = {"log": "analytics"} if self._tagged else {}
+        entry |= {
             "ts": self.formatTime(record, "%Y-%m-%dT%H:%M:%SZ"),
             "tool": getattr(record, "tool", "?"),
             "duration_ms": getattr(record, "duration_ms", 0),
@@ -98,49 +108,66 @@ class AnalyticsFormatter(logging.Formatter):
         return json.dumps(entry, ensure_ascii=False)
 
 
-def setup_logging(stderr_level: int = logging.INFO) -> logging.Logger:
+STREAM = "-"  # YOUTRACK_LOG_FILE / YOUTRACK_ANALYTICS_FILE value: no file (ADR-081)
+
+
+def _rotating_file_handler(path: str, formatter: logging.Formatter) -> logging.Handler | None:
+    """A size-capped file handler, or None when the file can't be opened.
+
+    Rotates: a long-lived install must not grow logs unboundedly (ADR-026)."""
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        handler = logging.handlers.RotatingFileHandler(path, maxBytes=2_000_000, backupCount=2)
+    except OSError:
+        return None
+    handler.setFormatter(formatter)
+    return handler
+
+
+def setup_logging(stderr_level: int = logging.INFO, log_stream=None) -> logging.Logger:
     """Configure error logging. Call once at startup.
 
     `stderr_level` lets headless mode keep stderr to warnings (ADR-065); the
     log file still records INFO either way.
+
+    YOUTRACK_LOG_FILE / YOUTRACK_ANALYTICS_FILE set to "-" write that log to
+    `log_stream` instead of a file (ADR-081). It defaults to stderr: on stdio
+    and in headless mode stdout carries the protocol or the result, so only
+    the HTTP transports pass stdout.
     """
+    log_stream = log_stream or sys.stderr
     logger = logging.getLogger("yt_mcp")
     logger.setLevel(logging.INFO)
     # FastMCP() adds a root stderr handler; propagating wrote each line twice.
     logger.propagate = False
 
-    # Stderr handler (always on)
-    stderr_handler = logging.StreamHandler(sys.stderr)
-    stderr_handler.setLevel(stderr_level)
-    stderr_handler.setFormatter(JSONFormatter())
-    logger.addHandler(stderr_handler)
-
-    # File handler (default: ~/.yt-mcp/yt-mcp.log)
+    # One stream handler always; with "-" it is the only one, so nothing is
+    # written twice to the same collector.
     log_file = os.environ.get("YOUTRACK_LOG_FILE", str(_INSTANCE_DIR / "yt-mcp.log"))
-    try:
-        Path(log_file).parent.mkdir(parents=True, exist_ok=True)
-        # Rotate: a long-lived install must not grow logs unboundedly (ADR-026)
-        file_handler = logging.handlers.RotatingFileHandler(
-            log_file, maxBytes=2_000_000, backupCount=2)
-        file_handler.setFormatter(JSONFormatter())
-        logger.addHandler(file_handler)
-    except OSError:
-        pass
+    stream_handler = logging.StreamHandler(log_stream if log_file == STREAM else sys.stderr)
+    stream_handler.setLevel(stderr_level)
+    stream_handler.setFormatter(JSONFormatter())
+    logger.addHandler(stream_handler)
+    if log_file != STREAM:
+        file_handler = _rotating_file_handler(log_file, JSONFormatter())
+        if file_handler:
+            logger.addHandler(file_handler)
 
-    # Analytics logger (separate file, separate logger)
+    # Analytics logger (separate destination, separate logger)
     global _analytics_logger
     _analytics_logger = logging.getLogger("yt_mcp.analytics")
     _analytics_logger.setLevel(logging.INFO)
     _analytics_logger.propagate = False  # Don't send analytics to error log
-    try:
-        analytics_file = os.environ.get("YOUTRACK_ANALYTICS_FILE", str(_ANALYTICS_FILE))
-        Path(analytics_file).parent.mkdir(parents=True, exist_ok=True)
-        ah = logging.handlers.RotatingFileHandler(
-            analytics_file, maxBytes=2_000_000, backupCount=2)
-        ah.setFormatter(AnalyticsFormatter())
+    analytics_file = os.environ.get("YOUTRACK_ANALYTICS_FILE", str(_ANALYTICS_FILE))
+    ah: logging.Handler | None
+    if analytics_file == STREAM:
+        # Tagged, since it shares a stream with the error log.
+        ah = logging.StreamHandler(log_stream)
+        ah.setFormatter(AnalyticsFormatter(tagged=True))
+    else:
+        ah = _rotating_file_handler(analytics_file, AnalyticsFormatter())
+    if ah:
         _analytics_logger.addHandler(ah)
-    except OSError:
-        pass
 
     return logger
 
