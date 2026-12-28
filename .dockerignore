@@ -16,3 +16,5 @@ CODE_OF_CONDUCT.md
 CONTRIBUTING.md
 SECURITY.md
 LICENSE
+yt-mcp-data
+docker-compose.override.yml

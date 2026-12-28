@@ -1,11 +1,21 @@
+# Needs a .env file next to this one: cp .env.example .env
+# Local changes go into docker-compose.override.yml (git-ignored):
+# https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/
 services:
   youtrack-mcp:
     image: velesnitski/yt-mcp
+    # Localhost only: without OAuth, whoever reaches the port acts with
+    # your token.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
-      - YOUTRACK_URL=https://your-instance.youtrack.cloud
-      - YOUTRACK_TOKEN=perm:your-token-here
+      # A bare name takes its value from .env.
+      - YOUTRACK_URL
+      - YOUTRACK_TOKEN
+      # The container binds 0.0.0.0, so the Host check needs this list (ADR-079).
+      - YT_MCP_ALLOWED_HOSTS=${YT_MCP_ALLOWED_HOSTS:-localhost:*,127.0.0.1:*}
+      # A uid without a passwd entry gets HOME=/; the data dir lives here.
+      - HOME=/home/mcp
       # Optional:
       # - YOUTRACK_INSTANCES=main,second
       # - YOUTRACK_MAIN_URL=https://main.youtrack.cloud
@@ -14,4 +24,17 @@ services:
       # - YOUTRACK_SECOND_TOKEN=perm:yyy
       # - YOUTRACK_READ_ONLY=true
       # - DISABLED_TOOLS=delete_issue,bulk_update_execute
+    # A bind mount keeps host ownership, so the container runs as your user:
+    # set YT_MCP_UID / YT_MCP_GID in .env to `id -u` / `id -g` (default 1000).
+    user: "${YT_MCP_UID:-1000}:${YT_MCP_GID:-1000}"
+    volumes:
+      # An empty, traversable home, so that user reaches the mount below: the
+      # image keeps /home/mcp at mode 700 for uid 1000 (ADR-083).
+      - type: tmpfs
+        target: /home/mcp
+        tmpfs:
+          mode: 0755
+      # The server's ~/.yt-mcp: instance id, deadline configs (managers.json,
+      # policy.json), the deadline audit log and monitoring snapshots.
+      - ./yt-mcp-data:/home/mcp/.yt-mcp
     restart: unless-stopped
