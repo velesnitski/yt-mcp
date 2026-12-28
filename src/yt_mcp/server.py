@@ -38,9 +38,11 @@ class ServerBundle:
             await c.aclose()
 
 
-def build_server(stderr_level: int = logging.INFO) -> ServerBundle:
-    """Construct the fully-wired MCP server (logging, Sentry, clients, tools)."""
-    logger = setup_logging(stderr_level)
+def build_server(stderr_level: int = logging.INFO, log_stream=None) -> ServerBundle:
+    """Construct the fully-wired MCP server (logging, Sentry, clients, tools).
+
+    `log_stream` receives the logs set to "-" (ADR-081); stderr when None."""
+    logger = setup_logging(stderr_level, log_stream)
     setup_sentry()
     logger.info("Starting yt-mcp", extra={"instance": INSTANCE_ID})
 
@@ -120,7 +122,8 @@ def main():
     )
     args = parser.parse_args()  # --version exits here, before any construction
 
-    bundle = build_server()
+    # stdout is the protocol channel on stdio; only HTTP frees it for logs.
+    bundle = build_server(log_stream=sys.stderr if args.transport == "stdio" else sys.stdout)
     mcp = bundle.mcp
 
     if args.transport == "stdio":

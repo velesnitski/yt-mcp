@@ -16,6 +16,12 @@ COPY --from=builder /usr/local/bin/yt-mcp /usr/local/bin/yt-mcp
 USER mcp
 EXPOSE 8000
 
+# Logs go to the container's streams, not to files inside it (ADR-081):
+# stdout on the HTTP transports, stderr on stdio, where stdout is MCP.
+ENV PYTHONUNBUFFERED=1 \
+    YOUTRACK_LOG_FILE=- \
+    YOUTRACK_ANALYTICS_FILE=-
+
 # Probes the socket, not a path: /sse exists only on the SSE transport.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c "import socket; socket.create_connection(('127.0.0.1', 8000), 3).close()" || exit 1
